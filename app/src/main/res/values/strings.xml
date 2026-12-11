@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">稳手</string>
+    <string name="service_label">稳手 · 开屏跳过</string>
+    <string name="accessibility_description">用于识别开屏广告的「跳过」按钮并自动点击，同时在你被误摇进落地页时退回上一页。只在应用切换到前台后的几秒内工作；不读取文字内容以外的东西，不联网，不上传任何数据。</string>
+</resources>
