@@ -1,5 +1,1 @@
-blank_issues_enabled: false
-contact_links:
-  - name: 使用问题 / 讨论
-    url: https://github.com/stablehand/shakeguard/discussions
-    about: 不确定是不是 bug，或者想问怎么用，来这里。
+blank_issues_enabled: true
