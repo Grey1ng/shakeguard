@@ -52,14 +52,25 @@ object PackageGuard {
         "com.taobao.idlefish", // 闲鱼：交易场景，误点代价高
     )
 
-    fun isBuiltInExempt(pkg: String): Boolean = pkg in BUILT_IN
+    /**
+     * 厂商系统组件的包名前缀。这类应用会弹系统级对话框（升级提示、权限询问、SIM 服务等），
+     * 里面也常带「跳过」按钮，但点它们的代价和点广告完全不是一回事，一律不碰。
+     */
+    private val SYSTEM_PREFIXES = listOf(
+        "com.vivo.", "com.bbk.", "com.miui.", "com.xiaomi.", "com.huawei.", "com.hihonor.",
+        "com.oppo.", "com.coloros.", "com.heytap.", "com.oplus.", "com.realme.",
+        "com.samsung.android.", "com.oneplus.", "com.meizu.", "com.android.internal.",
+    )
+
+    fun isBuiltInExempt(pkg: String): Boolean =
+        pkg in BUILT_IN || SYSTEM_PREFIXES.any { pkg.startsWith(it) }
 
     fun userExempt(context: Context): Set<String> =
         prefs(context).getStringSet(KEY_USER, emptySet())?.toSet() ?: emptySet()
 
     fun isExempt(context: Context, pkg: String): Boolean {
         if (pkg == context.packageName) return true
-        if (pkg in BUILT_IN) return true
+        if (isBuiltInExempt(pkg)) return true
         return pkg in userExempt(context)
     }
 

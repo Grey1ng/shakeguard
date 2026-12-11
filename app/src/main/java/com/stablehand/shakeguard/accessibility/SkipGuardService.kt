@@ -12,6 +12,7 @@ import com.stablehand.shakeguard.config.ConfigRepository
 import com.stablehand.shakeguard.data.HitLog
 import com.stablehand.shakeguard.data.HitRecord
 import com.stablehand.shakeguard.data.PackageGuard
+import com.stablehand.shakeguard.engine.JumpRule
 import com.stablehand.shakeguard.engine.NodeHunter
 import com.stablehand.shakeguard.engine.WindowScheduler
 import com.stablehand.shakeguard.sensor.SensorShutter
@@ -32,6 +33,10 @@ class SkipGuardService : AccessibilityService() {
     private var foregroundPkg: String? = null
     private var backAttempts = 0
     private var scanPending = false
+
+    /** 刚试过退回、但仍停在前台的应用；本轮窗口内不再对它做任何事。 */
+    private var suppressedPkg: String? = null
+    private var suppressedUntil = 0L
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -89,7 +94,11 @@ class SkipGuardService : AccessibilityService() {
             return
         }
 
-        // 1) 跨应用跳转：窗口内被摇到另一个应用（不是系统/桌面/豁免应用）→ 退回
+        // 1) 跨应用跳转：窗口内被摇到另一个应用 → 只对「像广告落地页」的目标按一次返回
+        //
+        // 这里刻意不做「连按两次」：第三方应用（尤其是浏览器）会把返回键吃在内部，
+        // 连按只会把用户的浏览器翻来翻去，并不能真的退回来。按一次，然后收手。
+        // 也刻意不「换应用就退」：窗口内用户自己点开的应用不该被弹回去。
         if (cfg.fallbackEnabled &&
             pkg != foregroundPkg &&
             scheduler.pkg != null &&
@@ -98,10 +107,14 @@ class SkipGuardService : AccessibilityService() {
             !scheduler.userTouched &&
             !PackageGuard.isBuiltInExempt(pkg) &&
             !PackageGuard.isExempt(this, pkg) &&
-            backAttempts < MAX_BACK_ATTEMPTS
+            backAttempts < CROSS_APP_BACK_ATTEMPTS &&
+            JumpRule.looksLikeAdJump(pkg, activity)
         ) {
             backAttempts++
             if (performGlobalAction(GLOBAL_ACTION_BACK)) {
+                // 无论退没退回去，这个应用在本轮窗口内都不再让工具插手
+                suppressedPkg = pkg
+                suppressedUntil = now + SUPPRESS_MILLIS
                 record(pkg, activity?.substringAfterLast('.') ?: "外部应用", now, ACTION_BACK)
                 return
             }
@@ -114,6 +127,9 @@ class SkipGuardService : AccessibilityService() {
             if (!sameWindowApp) {
                 scheduler.close()
                 backAttempts = 0
+                // 刚从这儿退回失败的应用，本轮不再给它开窗口，
+                // 否则就会在别人的浏览器/商店里找「跳过」点
+                if (pkg == suppressedPkg && now < suppressedUntil) return
                 if (PackageGuard.isExempt(this, pkg)) return
                 scheduler.open(pkg, activity, cfg.windowMillis, now)
                 if (cfg.shutterEnabled) SensorShutter.arm(this, cfg.windowMillis)
@@ -136,7 +152,7 @@ class SkipGuardService : AccessibilityService() {
         if (backAttempts >= MAX_BACK_ATTEMPTS) return
 
         val lower = activity.lowercase()
-        if (LANDING_MARKERS.none { lower.contains(it) }) return
+        if (JumpRule.AD_MARKERS.none { lower.contains(it) }) return
 
         backAttempts++
         if (performGlobalAction(GLOBAL_ACTION_BACK)) {
@@ -207,15 +223,18 @@ class SkipGuardService : AccessibilityService() {
         private const val TAG = "ShakeGuard"
         private const val SCAN_DELAY_MILLIS = 100L
         private const val MAX_CLICKS_PER_WINDOW = 3
+
+        /** 同应用内最多退两次（第二次只在页面又跳了一层时才用）。 */
         private const val MAX_BACK_ATTEMPTS = 2
+
+        /** 跨应用只退一次：第三方应用会把返回键吃在内部，连按只会越帮越忙。 */
+        private const val CROSS_APP_BACK_ATTEMPTS = 1
+
+        /** 退回失败后的静默期，期间不给该应用开窗口。 */
+        private const val SUPPRESS_MILLIS = 5_000L
 
         private const val ACTION_SKIP = "跳过"
         private const val ACTION_BACK = "回退"
-
-        /** 落地页 Activity 名里的特征词，故意收得很窄，避免误判正常页面。 */
-        private val LANDING_MARKERS = listOf(
-            "adactivity", "splashad", "adlanding", "advert", "landingpage", "downloadapp",
-        )
 
         @Volatile
         var running: Boolean = false

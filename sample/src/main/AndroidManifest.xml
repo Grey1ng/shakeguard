@@ -17,14 +17,15 @@
             </intent-filter>
         </activity>
 
+        <!-- 故意 exported：测试用 App，需要能被 adb am start 直接拉起做自动化验证 -->
         <activity
             android:name=".SplashAdActivity"
-            android:exported="false"
+            android:exported="true"
             android:theme="@style/Theme.SampleAd.Fullscreen" />
 
         <activity
             android:name=".AdLandingActivity"
-            android:exported="false"
+            android:exported="true"
             android:label="广告落地页" />
 
     </application>

@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.util.Log
 
 /**
  * 增强模式：在开屏窗口内把系统传感器瞬时关掉，让「摇一摇」根本收不到加速度数据。
@@ -17,9 +18,11 @@ import android.provider.Settings
  */
 object SensorShutter {
 
+    private const val TAG = "ShakeGuardShutter"
     private const val SETTING_KEY = "sensors_off"
     private const val PREFS = "shutter"
     private const val KEY_ARMED = "armed"
+    private const val KEY_ORIGINAL = "original"
     private const val MAX_SHUTTER_MILLIS = 8_000L
     private const val WATCHDOG_EXTRA_MILLIS = 2_000L
 
@@ -32,14 +35,29 @@ object SensorShutter {
 
     fun arm(context: Context, windowMillis: Long): Boolean {
         val app = context.applicationContext
-        if (!hasPermission(app)) return false
-        if (!write(app, 1)) return false
+        if (!hasPermission(app)) {
+            Log.i(TAG, "arm skipped: no WRITE_SECURE_SETTINGS")
+            return false
+        }
+        // 第一次关闭前记住系统原值（通常就是未设置），恢复时原样还回去
+        if (!prefs(app).getBoolean(KEY_ARMED, false)) {
+            val original = Settings.Global.getString(app.contentResolver, SETTING_KEY)
+            prefs(app).edit().putString(KEY_ORIGINAL, original ?: "").apply()
+        }
+        if (!write(app, 1)) {
+            Log.i(TAG, "arm failed: write rejected")
+            return false
+        }
+        Log.i(TAG, "arm ok, window=$windowMillis")
 
         prefs(app).edit().putBoolean(KEY_ARMED, true).apply()
 
         val h = handler ?: Handler(Looper.getMainLooper()).also { handler = it }
         watchdog?.let { h.removeCallbacks(it) }
-        val r = Runnable { restore(app) }
+        val r = Runnable {
+            Log.i(TAG, "watchdog fired")
+            restore(app)
+        }
         watchdog = r
         val delay = (windowMillis + WATCHDOG_EXTRA_MILLIS).coerceAtMost(MAX_SHUTTER_MILLIS)
         h.postDelayed(r, delay)
@@ -51,16 +69,20 @@ object SensorShutter {
         watchdog?.let { handler?.removeCallbacks(it) }
         watchdog = null
         if (prefs(app).getBoolean(KEY_ARMED, false)) {
-            write(app, 0)
-            prefs(app).edit().putBoolean(KEY_ARMED, false).apply()
+            val original = prefs(app).getString(KEY_ORIGINAL, "") ?: ""
+            Log.i(TAG, "restore: armed -> original=[$original]")
+            // putString(null) 会把这一项直接删掉，正好还回「系统未设置」的原始状态
+            writeString(app, original.ifEmpty { null })
+            prefs(app).edit().putBoolean(KEY_ARMED, false).remove(KEY_ORIGINAL).apply()
+        } else {
+            Log.i(TAG, "restore: not armed, leave setting alone")
         }
     }
 
     fun restoreIfArmed(context: Context) {
         val app = context.applicationContext
         if (prefs(app).getBoolean(KEY_ARMED, false)) {
-            write(app, 0)
-            prefs(app).edit().putBoolean(KEY_ARMED, false).apply()
+            restore(app)
         }
     }
 
@@ -69,6 +91,13 @@ object SensorShutter {
 
     private fun write(context: Context, value: Int): Boolean = try {
         Settings.Global.putInt(context.contentResolver, SETTING_KEY, value)
+    } catch (_: Throwable) {
+        false
+    }
+
+    /** value 为 null 时删除该项，恢复「系统未设置」的默认状态。 */
+    private fun writeString(context: Context, value: String?): Boolean = try {
+        Settings.Global.putString(context.contentResolver, SETTING_KEY, value)
     } catch (_: Throwable) {
         false
     }
